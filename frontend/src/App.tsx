@@ -33,7 +33,7 @@ import type {
 } from './types/chessmind';
 
 type SidebarTab = 'coach' | 'history' | 'admin';
-type AuthMode = 'login' | 'register';
+type AuthMode = 'admin' | 'login' | 'register';
 
 const INITIAL_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
@@ -110,14 +110,12 @@ export default function App() {
   // Auth state
   const [authChecked, setAuthChecked] = useState(false);
   const [user, setUser] = useState<UserSession | null>(null);
-  const [authMode, setAuthMode] = useState<AuthMode>('login');
+  const [authMode, setAuthMode] = useState<AuthMode>('admin');
   const [loginName, setLoginName] = useState('');
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [loginBusy, setLoginBusy] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
-  const [googleOAuthConfigured, setGoogleOAuthConfigured] = useState(false);
-  const [googleCallbackUrl, setGoogleCallbackUrl] = useState('');
 
   // Match setup
   const [newGameOpen, setNewGameOpen] = useState(false);
@@ -293,11 +291,7 @@ export default function App() {
     const data = (await res.json()) as {
       authenticated: boolean;
       user: UserSession | null;
-      google_oauth_configured?: boolean;
-      google_callback_url?: string;
     };
-    setGoogleOAuthConfigured(Boolean(data.google_oauth_configured));
-    if (data.google_callback_url) setGoogleCallbackUrl(data.google_callback_url);
 
     if (data.authenticated && data.user) {
       setUser(data.user);
@@ -364,30 +358,6 @@ export default function App() {
     })();
   }, [loadSession]);
 
-  // Listen for Google OAuth popup postMessage completion
-  useEffect(() => {
-    const onMessage = async (event: MessageEvent) => {
-      if (!event.data || typeof event.data !== 'object') return;
-      const payload = event.data as {
-        type?: string;
-        accessToken?: string | null;
-        message?: string;
-      };
-      if (payload.type === 'OAUTH_AUTH_SUCCESS') {
-        if (payload.accessToken) {
-          setAccessToken(payload.accessToken);
-        }
-        setLoginError(null);
-        await loadSession();
-      } else if (payload.type === 'OAUTH_AUTH_ERROR') {
-        setLoginError(payload.message || 'Не вдалося увійти через Google.');
-      }
-    };
-
-    window.addEventListener('message', onMessage);
-    return () => window.removeEventListener('message', onMessage);
-  }, [loadSession]);
-
   // Admin-only SSE log subscription & initial admin data fetch
   useEffect(() => {
     if (!user?.is_admin) {
@@ -424,50 +394,24 @@ export default function App() {
     };
   }, [user?.is_admin, refreshAdminTelemetry, refreshAdminData]);
 
-  const handleGoogleSignIn = async () => {
-    setLoginError(null);
-    setLoginBusy(true);
-    try {
-      const res = await apiFetch('/api/auth/google/url', {}, false);
-      const data = (await res.json()) as {
-        configured?: boolean;
-        url?: string;
-        redirect_uri?: string;
-        error?: { message?: string };
-      };
-      if (!res.ok || !data.configured || !data.url) {
-        setLoginError(
-          `${data.error?.message || 'Google OAuth не налаштовано.'}${
-            data.redirect_uri ? ` Callback URI: ${data.redirect_uri}` : ''
-          }`,
-        );
-        return;
-      }
-
-      const popup = window.open(
-        data.url,
-        'chessmind_google_oauth',
-        'width=520,height=640,noopener=false',
-      );
-      if (!popup) {
-        setLoginError('Браузер заблокував спливаюче вікно Google-авторизації. Дозвольте popup-вікна.');
-      }
-    } catch {
-      setLoginError('Помилка зʼєднання при запуску Google-авторизації.');
-    } finally {
-      setLoginBusy(false);
-    }
-  };
-
   const handleAuthSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    const isAdminLogin = authMode === 'admin';
     const email = loginEmail.trim().toLowerCase();
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       setLoginError('Вкажіть коректну електронну адресу.');
       return;
     }
-    if (loginPassword.length < 8) {
-      setLoginError('Пароль повинен містити щонайменше 8 символів.');
+    if (isAdminLogin && loginName.trim().length < 2) {
+      setLoginError('Введіть імʼя адміністратора.');
+      return;
+    }
+    if (loginPassword.length < (isAdminLogin ? 32 : 8)) {
+      setLoginError(
+        isAdminLogin
+          ? 'Секрет доступу має містити щонайменше 32 символи.'
+          : 'Пароль повинен містити щонайменше 8 символів.',
+      );
       return;
     }
     if (authMode === 'register' && loginName.trim().length < 2) {
@@ -478,9 +422,14 @@ export default function App() {
     setLoginBusy(true);
     setLoginError(null);
     try {
-      const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
-      const body =
-        authMode === 'register'
+      const endpoint = isAdminLogin
+        ? '/api/auth/admin/login'
+        : authMode === 'register'
+          ? '/api/auth/register'
+          : '/api/auth/login';
+      const body = isAdminLogin
+        ? { username: loginName.trim(), email, secret: loginPassword }
+        : authMode === 'register'
           ? { username: loginName.trim(), email, password: loginPassword }
           : { email, password: loginPassword };
 
@@ -1057,62 +1006,32 @@ export default function App() {
         )}
       </main>
 
-      {/* Step 1: Secure Authentication Modal (Google OAuth + Player Email/Password) */}
+      {/* Step 1: Admin environment credentials or player account */}
       {authChecked && !user && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
           <div className="w-full max-w-sm bg-[#121722] border border-white/15 rounded-xl p-6 shadow-2xl space-y-4">
             <div>
               <h1 className="text-lg font-semibold text-white">Вхід у ChessMind</h1>
               <p className="text-xs text-slate-400 mt-1">
-                Авторизуйтеся через Google для миттєвого доступу або використайте акаунт гравця.
+                Для адміністратора введіть дані з налаштувань сервера.
               </p>
             </div>
 
-            {/* Verified Google OAuth */}
-            <div className="space-y-2">
+            <div className="grid grid-cols-3 gap-1 bg-[#0B0E14] border border-white/10 rounded-lg p-1 text-xs">
               <button
                 type="button"
-                disabled={loginBusy}
-                onClick={handleGoogleSignIn}
-                className="w-full py-2.5 px-4 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-50 text-[#0B0E14] text-sm font-semibold transition-colors flex items-center justify-center gap-2.5"
+                onClick={() => {
+                  setAuthMode('admin');
+                  setLoginError(null);
+                }}
+                className={`py-1.5 rounded-md font-medium transition-colors ${
+                  authMode === 'admin'
+                    ? 'bg-[#1E2638] text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
               >
-                <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
-                  <path
-                    fill="#4285F4"
-                    d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
-                  />
-                  <path
-                    fill="#EA4335"
-                    d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
-                  />
-                </svg>
-                <span>Увійти через Google</span>
+                Адмін
               </button>
-              {!googleOAuthConfigured && googleCallbackUrl && (
-                <p className="text-[11px] text-slate-400 leading-relaxed">
-                  Для адміністратора та Google-входу додайте{' '}
-                  <span className="font-mono text-slate-300">GOOGLE_CLIENT_ID</span> /{' '}
-                  <span className="font-mono text-slate-300">GOOGLE_CLIENT_SECRET</span>. Callback:{' '}
-                  <span className="font-mono text-slate-300 break-all">{googleCallbackUrl}</span>
-                </p>
-              )}
-            </div>
-
-            <div className="flex items-center gap-3 text-[11px] text-slate-500">
-              <div className="flex-1 h-px bg-white/10" />
-              <span>або Email і пароль</span>
-              <div className="flex-1 h-px bg-white/10" />
-            </div>
-
-            <div className="grid grid-cols-2 gap-1 bg-[#0B0E14] border border-white/10 rounded-lg p-1 text-xs">
               <button
                 type="button"
                 onClick={() => {
@@ -1125,7 +1044,7 @@ export default function App() {
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                Вхід
+                Гравець
               </button>
               <button
                 type="button"
@@ -1144,10 +1063,10 @@ export default function App() {
             </div>
 
             <form onSubmit={handleAuthSubmit} className="space-y-3">
-              {authMode === 'register' && (
+              {(authMode === 'register' || authMode === 'admin') && (
                 <div>
                   <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Імʼя гравця
+                    {authMode === 'admin' ? 'Імʼя адміністратора' : 'Імʼя гравця'}
                   </label>
                   <input
                     type="text"
@@ -1162,7 +1081,7 @@ export default function App() {
 
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Електронна пошта
+                  {authMode === 'admin' ? 'Gmail адміністратора' : 'Електронна пошта'}
                 </label>
                 <input
                   type="email"
@@ -1176,15 +1095,15 @@ export default function App() {
 
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Пароль
+                  {authMode === 'admin' ? 'Секрет із ADMIN_LOGIN_SECRET' : 'Пароль'}
                 </label>
                 <input
                   type="password"
                   required
-                  minLength={8}
+                  minLength={authMode === 'admin' ? 32 : 8}
                   value={loginPassword}
                   onChange={(e) => setLoginPassword(e.target.value)}
-                  placeholder="Мінімум 8 символів"
+                  placeholder={authMode === 'admin' ? 'Мінімум 32 символи' : 'Мінімум 8 символів'}
                   className="w-full bg-[#0B0E14] border border-white/15 focus:border-[#D4A359] focus:outline-none rounded-lg px-3 py-2 text-sm text-white placeholder:text-slate-500"
                 />
               </div>
@@ -1198,9 +1117,11 @@ export default function App() {
               >
                 {loginBusy
                   ? 'Зачекайте...'
-                  : authMode === 'register'
-                    ? 'Створити акаунт'
-                    : 'Увійти'}
+                  : authMode === 'admin'
+                    ? 'Увійти як адміністратор'
+                    : authMode === 'register'
+                      ? 'Створити акаунт'
+                      : 'Увійти'}
               </button>
             </form>
           </div>

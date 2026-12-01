@@ -225,7 +225,10 @@ async function startServer() {
 
     const aiClient = new GoogleGenAI({
       apiKey: geminiKey,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      httpOptions: {
+        apiVersion: 'v1beta',
+        headers: { 'User-Agent': 'aistudio-build' },
+      },
     });
 
     let liveSession: Awaited<ReturnType<typeof aiClient.live.connect>> | null = null;
@@ -260,11 +263,18 @@ async function startServer() {
               clientWs.send(JSON.stringify({ interrupted: true }));
             }
           },
-          onerror: () => {
+          onerror: (error) => {
+            const detail = error.message.slice(0, 240);
+            emitTelemetry(
+              'ERROR',
+              `Gemini Live session error (${AI_CONFIG.geminiVoiceModel}): ${detail}`,
+              crypto.randomUUID(),
+              { component: 'voice' },
+            );
             clientWs.send(
               JSON.stringify({
                 type: 'error',
-                message: 'Збій голосового каналу Gemini Live.',
+                message: `Збій голосового каналу Gemini Live: ${detail}`,
               }),
             );
           },

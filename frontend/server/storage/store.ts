@@ -243,6 +243,48 @@ class ChessMindStore {
     return user;
   }
 
+  public upsertConfiguredAdmin(): UserAccount {
+    const now = new Date().toISOString();
+    let admin = this.findUserByEmail(PRIMARY_ADMIN_EMAIL);
+
+    if (!admin) {
+      const userId = `usr-${crypto.createHash('sha1').update(PRIMARY_ADMIN_EMAIL).digest('hex').slice(0, 10)}`;
+      admin = {
+        user_id: userId,
+        email: PRIMARY_ADMIN_EMAIL,
+        username: PRIMARY_ADMIN_NAME,
+        role: 'admin',
+        is_admin: true,
+        auth_provider: 'local',
+        email_verified: false,
+        adaptive_elo: 1350,
+        games_played: 0,
+        wins: 0,
+        losses: 0,
+        draws: 0,
+        xp: 0,
+        xp_level: 1,
+        win_streak: 0,
+        best_win_streak: 0,
+        achievements: [],
+        daily_challenge: this.defaultDailyChallenge(now.slice(0, 10)),
+        created_at: now,
+        last_login_at: now,
+      };
+      this.data.users[userId] = admin;
+    } else {
+      admin.username = PRIMARY_ADMIN_NAME;
+      admin.role = 'admin';
+      admin.is_admin = true;
+      admin.auth_provider = 'local';
+      admin.email_verified = false;
+      admin.last_login_at = now;
+    }
+
+    this.saveToDisk();
+    return admin;
+  }
+
   public touchUserLogin(userId: string) {
     const user = this.data.users[userId];
     if (user) {

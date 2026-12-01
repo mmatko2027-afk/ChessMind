@@ -9,6 +9,7 @@ import { AIGateway } from '../server/services/AIGateway.ts';
 import { ChessOrchestrator } from '../server/services/ChessOrchestrator.ts';
 import { ChessService } from '../server/services/ChessService.ts';
 import { store } from '../server/storage/store.ts';
+import { PRIMARY_ADMIN_EMAIL, PRIMARY_ADMIN_NAME } from '../server/config/settings.ts';
 
 let server: http.Server;
 let baseUrl = '';
@@ -170,6 +171,52 @@ describe('PR1: ChessMind Architecture, Admin RBAC, Google Identity & Ownership I
     expect(playerRes.status).toBe(200);
     expect(playerRes.data.user.role).toBe('player');
     expect(playerRes.data.user.is_admin).toBe(false);
+  });
+
+  it('authenticates the configured admin using email, name, and the environment secret', async () => {
+    const previousSecret = process.env.ADMIN_LOGIN_SECRET;
+    const configuredSecret = 'test-admin-secret-0123456789-abcdefghijk';
+    process.env.ADMIN_LOGIN_SECRET = configuredSecret;
+
+    try {
+      const invalid = await reqJson('/api/auth/admin/login', {
+        method: 'POST',
+        body: {
+          email: PRIMARY_ADMIN_EMAIL,
+          username: 'Wrong Name',
+          secret: configuredSecret,
+        },
+      });
+      expect(invalid.status).toBe(401);
+
+      const wrongSecret = await reqJson('/api/auth/admin/login', {
+        method: 'POST',
+        body: {
+          email: PRIMARY_ADMIN_EMAIL,
+          username: PRIMARY_ADMIN_NAME,
+          secret: 'wrong-admin-secret-0123456789-abcdefghijk',
+        },
+      });
+      expect(wrongSecret.status).toBe(401);
+
+      const login = await reqJson('/api/auth/admin/login', {
+        method: 'POST',
+        body: {
+          email: PRIMARY_ADMIN_EMAIL,
+          username: PRIMARY_ADMIN_NAME,
+          secret: configuredSecret,
+        },
+      });
+      expect(login.status).toBe(200);
+      expect(login.data.user.email).toBe(PRIMARY_ADMIN_EMAIL);
+      expect(login.data.user.username).toBe(PRIMARY_ADMIN_NAME);
+      expect(login.data.user.role).toBe('admin');
+      expect(login.data.user.auth_provider).toBe('local');
+      expect((await reqJson('/api/admin/users', { token: login.data.access_token })).status).toBe(200);
+    } finally {
+      if (previousSecret === undefined) delete process.env.ADMIN_LOGIN_SECRET;
+      else process.env.ADMIN_LOGIN_SECRET = previousSecret;
+    }
   });
 
   it('prevents self-elevation, blocks local impersonation of admin email, and enforces RBAC on admin routes', async () => {

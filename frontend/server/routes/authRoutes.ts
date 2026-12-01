@@ -21,7 +21,12 @@ import {
   REFRESH_COOKIE_NAME,
   setAuthCookies,
 } from '../auth/rbac.ts';
-import { getGoogleOAuthConfig, PRIMARY_ADMIN_EMAIL } from '../config/settings.ts';
+import {
+  getAdminLoginSecret,
+  getGoogleOAuthConfig,
+  PRIMARY_ADMIN_EMAIL,
+  PRIMARY_ADMIN_NAME,
+} from '../config/settings.ts';
 import { store } from '../storage/store.ts';
 import { emitTelemetry } from '../telemetry/telemetryService.ts';
 import type { UserAccount } from '../types.ts';
@@ -218,6 +223,78 @@ export function createAuthRouter(): Router {
         },
       });
     }
+  });
+
+  router.post('/api/auth/admin/login', authRateLimiter, (req: Request, res: Response) => {
+    const requestId = String(res.locals.requestId || crypto.randomUUID());
+    const username = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const secret = typeof req.body?.secret === 'string' ? req.body.secret : '';
+
+    if (!username || !email || !secret || secret.length > 256) {
+      res.status(422).json({
+        error: {
+          kind: 'validation_error',
+          message: 'Введіть Gmail, імʼя адміністратора та секрет доступу.',
+          retryable: false,
+          request_id: requestId,
+        },
+      });
+      return;
+    }
+
+    const configuredSecret = getAdminLoginSecret();
+    if (!configuredSecret) {
+      res.status(503).json({
+        error: {
+          kind: 'admin_login_not_configured',
+          message: 'Задайте ADMIN_LOGIN_SECRET у серверному .env (мінімум 32 символи).',
+          retryable: false,
+          request_id: requestId,
+        },
+      });
+      return;
+    }
+
+    const submittedDigest = crypto.createHash('sha256').update(secret).digest();
+    const configuredDigest = crypto.createHash('sha256').update(configuredSecret).digest();
+    const secretMatches = crypto.timingSafeEqual(submittedDigest, configuredDigest);
+    if (
+      email !== PRIMARY_ADMIN_EMAIL ||
+      username.toLowerCase() !== PRIMARY_ADMIN_NAME.toLowerCase() ||
+      !secretMatches
+    ) {
+      res.status(401).json({
+        error: {
+          kind: 'invalid_credentials',
+          message: 'Невірний Gmail, імʼя або секрет доступу.',
+          retryable: false,
+          request_id: requestId,
+        },
+      });
+      return;
+    }
+
+    const user = store.upsertConfiguredAdmin();
+    const tokens = issueSessionTokens(user, res);
+    store.addAuditLog({
+      actor_id: user.user_id,
+      actor_email: user.email,
+      actor_name: user.username,
+      action: 'ADMIN_ENV_LOGIN',
+      target_id: user.user_id,
+      details: 'Admin authenticated using configured environment secret',
+      request_id: requestId,
+    });
+    emitTelemetry('INFO', `Admin signed in using env credentials: ${user.email}`, requestId, {
+      component: 'auth',
+    });
+
+    res.json({
+      authenticated: true,
+      user: store.toPublicUser(user),
+      access_token: tokens.accessToken,
+    });
   });
 
   // Standard email + password registration (strictly role='player', blocks impersonating admin email)

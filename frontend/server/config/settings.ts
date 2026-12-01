@@ -11,6 +11,11 @@ export const PRIMARY_ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'chess.m.m.mind@g
   .toLowerCase();
 export const PRIMARY_ADMIN_NAME = (process.env.ADMIN_NAME || 'Марина').trim() || 'Марина';
 
+export function getAdminLoginSecret(): string {
+  const secret = process.env.ADMIN_LOGIN_SECRET?.trim() || '';
+  return secret.length >= 32 ? secret : '';
+}
+
 // Ephemeral secure fallback if JWT_SECRET is not provided in env
 const EPHEMERAL_JWT_SECRET = crypto.randomBytes(32).toString('hex');
 
