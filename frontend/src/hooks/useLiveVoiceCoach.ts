@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { getAccessToken } from '../utils/authClient';
 
 export interface LiveVoiceMessage {
   id: string;
@@ -153,7 +154,9 @@ export function useLiveVoiceCoach({
       nextStartTimeRef.current = outputCtx.currentTime;
 
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${proto}//${window.location.host}/ws/live-coach`);
+      const token = getAccessToken();
+      const tokenQuery = token ? `?token=${encodeURIComponent(token)}` : '';
+      const ws = new WebSocket(`${proto}//${window.location.host}/ws/live-coach${tokenQuery}`);
       wsRef.current = ws;
 
       ws.onopen = () => {

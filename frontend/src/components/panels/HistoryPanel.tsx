@@ -1,6 +1,14 @@
-import { useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, RotateCcw, Trophy } from 'lucide-react';
-import type { GameHistoryItem } from '../../types/chessmind';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  RefreshCw,
+  RotateCcw,
+  Sparkles,
+  Trophy,
+} from 'lucide-react';
+import { apiFetch } from '../../utils/authClient';
+import type { AnalysisJobResponse, GameHistoryItem } from '../../types/chessmind';
 
 interface HistoryPanelProps {
   history: GameHistoryItem[];
@@ -13,6 +21,16 @@ const LEVEL_LABELS: Record<GameHistoryItem['level'], string> = {
   beginner: 'Початківець',
   intermediate: 'Середній',
   advanced: 'Високий',
+  expert: 'Експерт',
+};
+
+const CATEGORY_LABELS: Record<string, string> = {
+  missed_tactic: 'Пропущена тактика',
+  hanging_piece: 'Незахищена фігура',
+  king_safety: 'Безпека короля',
+  endgame_error: 'Помилка в ендшпілі',
+  opening_inaccuracy: 'Дебютна неточність',
+  positional_error: 'Позиційна неточність',
 };
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -25,11 +43,36 @@ export function HistoryPanel({
 }: HistoryPanelProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [plyIndex, setPlyIndex] = useState<number>(0);
+  const [analysisJob, setAnalysisJob] = useState<AnalysisJobResponse | null>(null);
+  const [analysisLoading, setAnalysisLoading] = useState(false);
 
   const selectedGame = useMemo(
     () => history.find((g) => g.game_id === selectedId) ?? null,
     [history, selectedId],
   );
+
+  const loadAnalysis = useCallback(async (gameId: string, force = false) => {
+    setAnalysisLoading(true);
+    try {
+      const res = await apiFetch(
+        `/api/games/${encodeURIComponent(gameId)}/analysis${force ? '?force=true' : ''}`,
+      );
+      if (res.ok) {
+        const data = (await res.json()) as AnalysisJobResponse;
+        setAnalysisJob(data);
+      }
+    } finally {
+      setAnalysisLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!selectedId) {
+      setAnalysisJob(null);
+      return;
+    }
+    loadAnalysis(selectedId, false);
+  }, [selectedId, loadAnalysis]);
 
   const openGameReview = (item: GameHistoryItem) => {
     setSelectedId(item.game_id);
@@ -40,6 +83,7 @@ export function HistoryPanel({
 
   const closeReview = () => {
     setSelectedId(null);
+    setAnalysisJob(null);
     onPreviewFen(null);
   };
 
@@ -64,6 +108,9 @@ export function HistoryPanel({
 
   if (selectedGame) {
     const activeMove = plyIndex > 0 ? selectedGame.moves[plyIndex - 1] : null;
+    const analyzedMove = analysisJob?.result?.analyzed_moves.find((m) => m.ply === plyIndex) ?? null;
+    const analysisResult = analysisJob?.result;
+
     return (
       <div className="flex flex-col h-full overflow-y-auto chessmind-scroll p-4 space-y-4">
         <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/[0.07]">
@@ -85,7 +132,73 @@ export function HistoryPanel({
           <span aria-hidden="true">·</span>
           <span className="tabular-nums">{selectedGame.moves_count} півходів</span>
           <span aria-hidden="true">·</span>
-          <span className="tabular-nums">Помилок: {selectedGame.mistakes_count + selectedGame.blunders_count}</span>
+          <span className="tabular-nums">
+            Точність:{' '}
+            <strong className="text-[#D4A359]">
+              {analysisResult?.accuracy_pct ?? selectedGame.accuracy_pct ?? 100}%
+            </strong>
+          </span>
+        </div>
+
+        {/* Post-Game Stockfish Analysis Card */}
+        <div className="rounded-lg bg-[#0B0E14] border border-white/[0.08] p-3 space-y-2.5 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold text-white flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-[#D4A359]" />
+              <span>Розбір Stockfish</span>
+            </span>
+            <button
+              type="button"
+              disabled={analysisLoading}
+              onClick={() => loadAnalysis(selectedGame.game_id, true)}
+              className="px-2 py-1 rounded bg-[#1A2130] hover:bg-[#232D42] border border-white/10 text-[11px] text-slate-200 flex items-center gap-1 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3 h-3 ${analysisLoading ? 'animate-spin' : ''}`} />
+              <span>{analysisLoading ? 'Аналіз...' : 'Переаналізувати'}</span>
+            </button>
+          </div>
+
+          {analysisJob?.status === 'failed' && (
+            <p className="text-red-300 text-[11px]">
+              Помилка аналізу: {analysisJob.error || 'Спробуйте повторити аналіз.'}
+            </p>
+          )}
+
+          {analysisResult && (
+            <>
+              <p className="text-[11px] text-slate-300 leading-relaxed">{analysisResult.summary}</p>
+              <div className="grid grid-cols-3 gap-2 text-[11px] pt-1">
+                <div className="rounded bg-white/[0.03] px-2 py-1.5">
+                  <div className="text-slate-400">Дебют</div>
+                  <div className="font-mono font-semibold text-white">
+                    {analysisResult.phase_accuracy.opening}%
+                  </div>
+                </div>
+                <div className="rounded bg-white/[0.03] px-2 py-1.5">
+                  <div className="text-slate-400">Мітельшпіль</div>
+                  <div className="font-mono font-semibold text-white">
+                    {analysisResult.phase_accuracy.middlegame}%
+                  </div>
+                </div>
+                <div className="rounded bg-white/[0.03] px-2 py-1.5">
+                  <div className="text-slate-400">Ендшпіль</div>
+                  <div className="font-mono font-semibold text-white">
+                    {analysisResult.phase_accuracy.endgame}%
+                  </div>
+                </div>
+              </div>
+
+              {analysisResult.recommendations.length > 0 && (
+                <div className="space-y-1 pt-1 border-t border-white/[0.06]">
+                  {analysisResult.recommendations.map((rec, i) => (
+                    <p key={i} className="text-[11px] text-emerald-300/90 leading-relaxed">
+                      • {rec}
+                    </p>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
         </div>
 
         {/* Replay controls */}
@@ -139,14 +252,27 @@ export function HistoryPanel({
               <span className="font-mono font-semibold text-white">
                 #{activeMove.ply} {activeMove.san}
               </span>
-              {typeof activeMove.eval_cp === 'number' && (
+              {typeof (analyzedMove?.eval_cp ?? activeMove.eval_cp) === 'number' && (
                 <span className="font-mono text-slate-300 tabular-nums">
-                  {activeMove.eval_cp > 0 ? '+' : ''}
-                  {(activeMove.eval_cp / 100).toFixed(2)}
+                  {((analyzedMove?.eval_cp ?? activeMove.eval_cp ?? 0) > 0 ? '+' : '')}
+                  {(((analyzedMove?.eval_cp ?? activeMove.eval_cp ?? 0) as number) / 100).toFixed(2)}
                 </span>
               )}
             </div>
-            {activeMove.mistake_note && (
+            {analyzedMove?.category && (
+              <div className="text-[11px] text-[#D4A359]">
+                Категорія: {CATEGORY_LABELS[analyzedMove.category] || analyzedMove.category}
+              </div>
+            )}
+            {(analyzedMove?.bestmove_san || activeMove.bestmove) && (
+              <div className="text-[11px] text-slate-400">
+                Найкращий варіант Stockfish:{' '}
+                <span className="font-mono text-emerald-300">
+                  {analyzedMove?.bestmove_san || activeMove.bestmove}
+                </span>
+              </div>
+            )}
+            {(analyzedMove?.note || activeMove.mistake_note) && (
               <p
                 className={`leading-relaxed ${
                   activeMove.quality === 'blunder'
@@ -156,14 +282,14 @@ export function HistoryPanel({
                       : 'text-slate-300'
                 }`}
               >
-                {activeMove.mistake_note}
+                {analyzedMove?.note || activeMove.mistake_note}
               </p>
             )}
           </div>
         )}
 
         {/* Clickable move list */}
-        <div className="border border-white/[0.07] rounded-lg divide-y divide-white/[0.04] max-h-64 overflow-y-auto chessmind-scroll">
+        <div className="border border-white/[0.07] rounded-lg divide-y divide-white/[0.04] max-h-56 overflow-y-auto chessmind-scroll">
           {selectedGame.moves.map((m, idx) => (
             <button
               key={`${m.ply}-${m.uci}`}
@@ -175,7 +301,13 @@ export function HistoryPanel({
             >
               <span>
                 {m.ply}. {m.san}
-                {m.quality === 'blunder' ? ' ??' : m.quality === 'mistake' ? ' ?' : m.quality === 'inaccuracy' ? ' ?!' : ''}
+                {m.quality === 'blunder'
+                  ? ' ??'
+                  : m.quality === 'mistake'
+                    ? ' ?'
+                    : m.quality === 'inaccuracy'
+                      ? ' ?!'
+                      : ''}
               </span>
               <span className="text-[11px] text-slate-500">
                 {m.color === 'white' ? 'Білі' : 'Чорні'}
@@ -192,7 +324,7 @@ export function HistoryPanel({
       <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/[0.07]">
         <div>
           <h2 className="text-sm font-semibold text-white">Історія партій</h2>
-          <p className="text-xs text-slate-400">Усі зіграні матчі та розбір ходів</p>
+          <p className="text-xs text-slate-400">Усі зіграні матчі та Stockfish-аналіз</p>
         </div>
         <button
           type="button"
@@ -231,10 +363,18 @@ export function HistoryPanel({
                   </span>
                   <span className="text-slate-500 font-mono tabular-nums">{dateText}</span>
                 </div>
-                <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                <div className="flex items-center gap-2 text-[11px] text-slate-400 flex-wrap">
                   <span className="text-slate-200">{LEVEL_LABELS[item.level]}</span>
                   <span aria-hidden="true">·</span>
                   <span className="tabular-nums">{item.moves_count} ходів</span>
+                  {typeof item.accuracy_pct === 'number' && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="text-[#D4A359] font-mono tabular-nums">
+                        {item.accuracy_pct}% точн.
+                      </span>
+                    </>
+                  )}
                   <span aria-hidden="true">·</span>
                   <span className="tabular-nums">
                     Помилок: {item.mistakes_count + item.blunders_count}

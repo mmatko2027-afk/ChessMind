@@ -28,8 +28,36 @@ interface CoachPanelProps {
   onToggleAutoFallback: (enabled: boolean) => void;
   onAskCoach: (question: string) => Promise<CoachResponse | null>;
   onRequestHint: () => Promise<void>;
+  onResignGame?: () => Promise<void>;
   hintActive: boolean;
 }
+
+function formatClock(ms?: number | null): string {
+  if (typeof ms !== 'number' || ms < 0) return '00:00';
+  const totalSec = Math.ceil(ms / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+const MODE_LABELS: Record<string, string> = {
+  classic: 'Класика',
+  blitz: 'Бліц',
+  rapid: 'Рапід',
+  puzzle: 'Задача',
+  survival: 'Виживання',
+  training: 'Тренування',
+  challenge: 'Виклик',
+  custom: 'Власні правила',
+};
+
+const STYLE_LABELS: Record<string, string> = {
+  balanced: 'Збалансований',
+  aggressive: 'Агресивний',
+  defensive: 'Захисний',
+  tactical: 'Тактичний',
+  positional: 'Позиційний',
+};
 
 export function CoachPanel({
   game,
@@ -41,6 +69,7 @@ export function CoachPanel({
   onToggleAutoFallback,
   onAskCoach,
   onRequestHint,
+  onResignGame,
   hintActive,
 }: CoachPanelProps) {
   const [question, setQuestion] = useState('');
@@ -100,13 +129,33 @@ export function CoachPanel({
     }
   }
 
+  // Live evaluation curve data (centipawns clamped to [-600, 600])
+  const evalPoints = (game?.moves ?? []).map((m) => {
+    const raw =
+      typeof m.mate === 'number'
+        ? m.mate > 0
+          ? 600
+          : -600
+        : typeof m.eval_cp === 'number'
+          ? m.eval_cp
+          : 0;
+    return Math.max(-600, Math.min(600, raw));
+  });
+
   return (
     <div className="flex flex-col h-full overflow-y-auto chessmind-scroll divide-y divide-white/[0.07]">
-      {/* 1. Minimalist Live Stockfish Evaluation Bar */}
-      <div className="p-4 space-y-2 bg-[#0E131D]">
-        <div className="flex items-center justify-between text-xs">
-          <span className="font-medium text-white">Аналіз позиції (Stockfish)</span>
-          <span className="font-mono tabular-nums text-slate-200">
+      {/* 1. Minimalist Live Stockfish Evaluation Bar + SVG Graph */}
+      <div className="p-4 space-y-2.5 bg-[#0E131D]">
+        <div className="flex items-center justify-between text-xs gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="font-medium text-white truncate">Аналіз позиції (Stockfish)</span>
+            {game?.game_mode && (
+              <span className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[10px] text-slate-300 shrink-0">
+                {MODE_LABELS[game.game_mode] || game.game_mode}
+              </span>
+            )}
+          </div>
+          <span className="font-mono tabular-nums text-slate-200 shrink-0">
             {sfEval?.mate !== null && sfEval?.mate !== undefined
               ? `Мат у ${Math.abs(sfEval.mate)}`
               : sfEval?.evaluation !== null && sfEval?.evaluation !== undefined
@@ -123,13 +172,104 @@ export function CoachPanel({
           />
         </div>
 
-        {/* Adaptive Elo line for Intermediate */}
-        {game?.level === 'intermediate' && (
-          <div className="text-[11px] text-slate-400 flex items-center justify-between">
-            <span>Середній рівень адаптується під ваш стиль</span>
-            <span className="font-mono text-[#D4A359] tabular-nums">
-              ~{game.adaptive_elo} Elo
-            </span>
+        {/* Live Evaluation SVG Graph */}
+        {evalPoints.length >= 2 && (
+          <div className="pt-1">
+            <svg
+              viewBox="0 0 280 54"
+              className="w-full h-12 rounded bg-[#090D14] border border-white/[0.06]"
+              aria-label="Графік оцінки позиції"
+            >
+              <line x1="0" y1="27" x2="280" y2="27" stroke="rgba(255,255,255,0.12)" strokeDasharray="3 3" />
+              <polyline
+                fill="none"
+                stroke="#D4A359"
+                strokeWidth="1.8"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+                points={evalPoints
+                  .map((cp, idx) => {
+                    const x =
+                      evalPoints.length === 1
+                        ? 140
+                        : 6 + (idx / (evalPoints.length - 1)) * 268;
+                    const y = 27 - (cp / 600) * 22;
+                    return `${x.toFixed(1)},${y.toFixed(1)}`;
+                  })
+                  .join(' ')}
+              />
+            </svg>
+          </div>
+        )}
+
+        {/* Clocks, Survival Lives, Playstyle & Resign */}
+        {game && (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+            <div className="flex items-center gap-2 flex-wrap">
+              {game.resolved_playstyle && (
+                <span>
+                  Стиль: <strong className="text-slate-200">{STYLE_LABELS[game.resolved_playstyle] || game.resolved_playstyle}</strong>
+                </span>
+              )}
+              {game.level === 'intermediate' && (
+                <span className="font-mono text-[#D4A359] tabular-nums">
+                  ~{game.adaptive_elo} Elo
+                </span>
+              )}
+              {typeof game.survival_lives === 'number' && (
+                <span className="px-1.5 py-0.5 rounded bg-red-500/15 border border-red-500/30 text-red-200 font-semibold">
+                  Життя: {'♥'.repeat(game.survival_lives)}{'♡'.repeat(Math.max(0, 3 - game.survival_lives))}
+                </span>
+              )}
+            </div>
+
+            {game.status === 'active' && onResignGame && (
+              <button
+                type="button"
+                onClick={onResignGame}
+                className="text-[11px] text-slate-400 hover:text-red-300 transition-colors"
+              >
+                Здатися
+              </button>
+            )}
+          </div>
+        )}
+
+        {game?.clocks && (
+          <div className="grid grid-cols-2 gap-2 pt-0.5 text-xs font-mono tabular-nums">
+            <div
+              className={`px-2.5 py-1.5 rounded border ${
+                game.current_turn === 'white' && game.status === 'active'
+                  ? 'bg-[#D4A359]/15 border-[#D4A359]/50 text-white'
+                  : 'bg-[#0B0E14] border-white/[0.08] text-slate-400'
+              }`}
+            >
+              Білі: {formatClock(game.clocks.white_ms)}
+            </div>
+            <div
+              className={`px-2.5 py-1.5 rounded border ${
+                game.current_turn === 'black' && game.status === 'active'
+                  ? 'bg-[#D4A359]/15 border-[#D4A359]/50 text-white'
+                  : 'bg-[#0B0E14] border-white/[0.08] text-slate-400'
+              }`}
+            >
+              Чорні: {formatClock(game.clocks.black_ms)}
+            </div>
+          </div>
+        )}
+
+        {game?.puzzle_meta && (
+          <div
+            className={`rounded-lg border px-3 py-2 text-xs ${
+              game.puzzle_meta.solved
+                ? 'bg-emerald-950/35 border-emerald-500/40 text-emerald-200'
+                : 'bg-sky-950/30 border-sky-500/35 text-sky-100'
+            }`}
+          >
+            <div className="font-semibold">
+              {game.puzzle_meta.solved ? 'Задачу вирішено!' : `Задача: ${game.puzzle_meta.title}`}
+            </div>
+            <div className="text-[11px] opacity-90 mt-0.5">{game.puzzle_meta.goal}</div>
           </div>
         )}
       </div>

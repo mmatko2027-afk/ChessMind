@@ -1,6 +1,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { getAccessToken } from '../utils/authClient';
 import type {
   ErrorResponse,
   GameStateResponse,
@@ -46,8 +47,10 @@ export function useGameWebSocket({
       const proto =
         window.location.protocol === 'https:' ? 'wss:' : 'ws:';
 
+      const token = getAccessToken();
+      const tokenQuery = token ? `?token=${encodeURIComponent(token)}` : '';
       const wsUrl =
-        `${proto}//${window.location.host}/ws/games/${encodeURIComponent(gameId)}`;
+        `${proto}//${window.location.host}/ws/games/${encodeURIComponent(gameId)}${tokenQuery}`;
 
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
