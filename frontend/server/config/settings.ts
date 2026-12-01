@@ -39,12 +39,17 @@ export function getGeminiApiKey(): string {
 export const AI_CONFIG = {
   primaryProvider: (process.env.AI_PROVIDER || 'gemini').trim().toLowerCase(),
   fallbackEnabled: (process.env.AI_FALLBACK_ENABLED || 'true').trim().toLowerCase() !== 'false',
-  fallbackOrder: (process.env.AI_FALLBACK_ORDER || 'gemini,openai,anthropic')
+  fallbackOrder: (process.env.AI_FALLBACK_ORDER || 'gemini')
     .split(',')
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean),
   geminiModel: (process.env.GEMINI_MODEL || '').trim() || 'gemini-4-hydrogen',
-  geminiFallbackModel: 'gemini-3.1-flash-lite',
+  geminiFallbackModel: (process.env.GEMINI_FALLBACK_MODEL || '').trim() || 'gemini-3.1-flash-lite',
+  geminiVoiceModel: (process.env.GEMINI_VOICE_MODEL || '').trim() || 'gemini-3.8-live',
+  geminiSttModel:
+    (process.env.GEMINI_STT_MODEL || process.env.WHISPER_MODEL || '').trim() ||
+    'gemini-3.5-transcribe',
+  geminiTtsModel: (process.env.GEMINI_TTS_MODEL || '').trim() || 'gemini-3.8-flash-lite-tts',
   openaiApiKey: (process.env.OPENAI_API_KEY || '').trim(),
   openaiModel: (process.env.OPENAI_MODEL || '').trim(),
   anthropicApiKey: (process.env.ANTHROPIC_API_KEY || '').trim(),

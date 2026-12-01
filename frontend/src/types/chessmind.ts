@@ -239,6 +239,17 @@ export interface CoachResponse {
   stockfish_hint?: string | null;
 }
 
+export interface HintResponse {
+  hint_move: {
+    from: string;
+    to: string;
+    uci: string;
+    san: string | null;
+  } | null;
+  engine_eval: EngineEvalSnapshot;
+  coach: CoachResponse;
+}
+
 export interface TranscribeResponse {
   text: string;
   request_id: string;

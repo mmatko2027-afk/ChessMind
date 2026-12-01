@@ -332,6 +332,8 @@ export interface ProviderRequest {
   position: string;
   request_id: string;
   fen: string;
+  mode?: 'explain' | 'hint';
+  bestmove_san?: string | null;
   level?: GameLevel;
   playstyle?: ResolvedPlaystyle;
   game_mode?: GameMode;

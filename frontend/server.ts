@@ -3,6 +3,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+
+import { createStatsRouter } from './server/routes/statsRoutes.ts';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, Modality, type LiveServerMessage } from '@google/genai';
 import express, { type NextFunction, type Request, type Response } from 'express';
@@ -90,7 +92,7 @@ export function createApp(chessService?: ChessService) {
         chess_engine: 'chess.js',
         stockfish_api: 'stockfish.online / chess-api.com',
         maia_engine: 'maia-1100/1500/1900 (lichess-pv)',
-        voice_models: 'gemini-3.8-live + gemini-3.5-transcribe + gemini-3.8-flash-lite-tts',
+        voice_models: `${AI_CONFIG.geminiVoiceModel} + ${AI_CONFIG.geminiSttModel} + ${AI_CONFIG.geminiTtsModel}`,
       },
       uptime_s: Math.floor((Date.now() - startedAt) / 1000),
     });
@@ -99,6 +101,7 @@ export function createApp(chessService?: ChessService) {
   app.use(createAuthRouter());
   app.use(createAdminRouter());
   app.use(createGameRouter());
+  app.use(createStatsRouter());
   app.use(createCoachRouter(chessService));
 
   return app;
@@ -122,7 +125,7 @@ function getUserFromWsUpgrade(req: http.IncomingMessage): PublicUserDTO | null {
 
 async function startServer() {
   const app = createApp();
-  const port = Number(process.env.PORT) || 3000;
+  const port = Number(process.env.PORT) || 8000;
   const distPath = path.resolve(__dirname, 'dist');
   const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(distPath);
 
@@ -228,7 +231,7 @@ async function startServer() {
     let liveSession: Awaited<ReturnType<typeof aiClient.live.connect>> | null = null;
     try {
       liveSession = await aiClient.live.connect({
-        model: 'gemini-3.8-live',
+        model: AI_CONFIG.geminiVoiceModel,
         config: {
           responseModalities: [Modality.AUDIO],
           inputAudioTranscription: {},
@@ -268,7 +271,7 @@ async function startServer() {
         },
       });
 
-      clientWs.send(JSON.stringify({ type: 'ready', model: 'gemini-3.8-live' }));
+      clientWs.send(JSON.stringify({ type: 'ready', model: AI_CONFIG.geminiVoiceModel }));
     } catch (err) {
       clientWs.send(
         JSON.stringify({

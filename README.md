@@ -49,6 +49,12 @@ ChessMind/
 │   ├── settings.py
 │   └── storage.py
 │
+├── frontend/
+│   ├── src/
+│   ├── server/
+│   ├── server.ts
+│   └── package.json
+│
 ├── data/
 ├── docs/
 │   ├── adr/
@@ -118,22 +124,61 @@ pip install -r requirements.txt
 
 ## Запуск
 
-Запуск сервера:
+### Основний повний застосунок (рекомендовано)
+
+Основна версія ChessMind знаходиться у каталозі `frontend/`: Express API,
+WebSocket-шахи, React інтерфейс, автентифікація та адмін-панель запускаються
+одним Node.js-сервером.
 
 ```powershell
-uvicorn app.main:app --reload
+cd frontend
+npm install
+npm run dev
 ```
 
-Після запуску API буде доступне за адресою:
+Застосунок буде доступний за адресою:
 
 ```text
-http://127.0.0.1:8000
+http://localhost:8000
+```
+
+Для production-збірки:
+
+```powershell
+cd frontend
+npm run build
+npm start
+```
+
+Перед запуском скопіюйте `frontend/.env.example` у `frontend/.env` і заповніть
+потрібні значення. Для повного режиму зі штучним інтелектом потрібний
+`GEMINI_API_KEY` або інші налаштовані провайдери. Без ключа застосунок може
+працювати у mock/fallback режимі.
+
+### Окремий Python FastAPI backend
+
+Це окремий/старий API для тренера та експериментів, а не backend для повного
+React-інтерфейсу. Його `/api/auth/login` — тимчасовий вхід за ім'ям, а
+`/api/auth/register` і `/api/auth/refresh` не реалізовані. Тому не відкривайте
+React-застосунок через порт `8000`: для реєстрації, входу, ігрової історії та
+адмін-панелі використовуйте основний Node.js-запуск вище.
+
+Для запуску Python API окремо (за потреби):
+
+```powershell
+uvicorn app.main:app --reload --port 8001
+```
+
+Python API буде доступне за адресою:
+
+```text
+http://127.0.0.1:8001
 ```
 
 Інтерактивна документація API:
 
 ```text
-http://127.0.0.1:8000/docs
+http://127.0.0.1:8001/docs
 ```
 
 ## Тестування

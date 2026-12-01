@@ -21,6 +21,7 @@ import type {
   GameLevel,
   GameMode,
   GameStateResponse,
+  HintResponse,
   MoveResponse,
   Playstyle,
   StarterMode,
@@ -667,23 +668,36 @@ export default function App() {
       setHintMove(null);
       return;
     }
-    const evalRes = await apiFetch('/api/engine/evaluate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ game_id: game.game_id, fen: game.fen, depth: 10 }),
-    });
-    if (evalRes.ok) {
-      const snap = (await evalRes.json()) as EngineEvalSnapshot;
-      setGame((prev) => (prev ? { ...prev, engine_eval: snap } : prev));
-      if (snap.bestmove && snap.bestmove.length >= 4) {
-        setHintMove({
-          from: snap.bestmove.slice(0, 2),
-          to: snap.bestmove.slice(2, 4),
-        });
+    setCoachLoading(true);
+    setCoachError(null);
+    try {
+      const res = await apiFetch('/api/coach/hint', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          game_id: game.game_id,
+          auto_fallback: autoFallback,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        const hintRes = data as HintResponse;
+        setGame((prev) => (prev ? { ...prev, engine_eval: hintRes.engine_eval } : prev));
+        if (hintRes.hint_move) {
+          setHintMove({
+            from: hintRes.hint_move.from,
+            to: hintRes.hint_move.to,
+          });
+        }
+        setCoachResponse(hintRes.coach);
+        refreshAdminTelemetry();
+      } else {
+        setCoachError(data as ErrorResponse);
       }
+    } finally {
+      setCoachLoading(false);
     }
-    await handleAskCoach('Дай коротку підказку, який хід зараз найкращий і чому.');
-  }, [game, hintMove, handleAskCoach]);
+  }, [game, hintMove, autoFallback, refreshAdminTelemetry]);
 
   const handleClearLogs = useCallback(async () => {
     const res = await apiFetch('/api/telemetry/logs', { method: 'DELETE' });

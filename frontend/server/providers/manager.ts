@@ -37,45 +37,41 @@ export interface AiRoutingConfig {
 
 const DEFAULT_AI_CONFIG_PATH = path.join(ROOT_DIR, 'data', 'chessmind_ai_config.json');
 
+function resolveDefaultModelForProvider(provider: string): string {
+  if (provider === 'openai') return AI_CONFIG.openaiModel || 'gpt-4o-mini';
+  if (provider === 'anthropic') return AI_CONFIG.anthropicModel || 'claude-3-5-haiku-latest';
+  if (provider === 'mock') return 'chessmind-mock';
+  return AI_CONFIG.geminiModel;
+}
+
 function defaultRoutingConfig(): AiRoutingConfig {
-  const order = AI_CONFIG.fallbackOrder.length ? AI_CONFIG.fallbackOrder : ['gemini', 'openai', 'anthropic'];
+  const order = AI_CONFIG.fallbackOrder.length ? AI_CONFIG.fallbackOrder : ['gemini'];
   const primaryProvider = AI_CONFIG.primaryProvider || order[0] || 'gemini';
-  const primaryModel =
-    primaryProvider === 'openai'
-      ? AI_CONFIG.openaiModel || 'gpt-4o-mini'
-      : primaryProvider === 'anthropic'
-        ? AI_CONFIG.anthropicModel || 'claude-3-5-haiku-latest'
-        : AI_CONFIG.geminiModel;
+  const primaryModel = resolveDefaultModelForProvider(primaryProvider);
+
+  const fallbackProvider =
+    primaryProvider === 'gemini'
+      ? 'gemini'
+      : order.find((p) => p !== primaryProvider) || 'gemini';
+  const fallbackModel =
+    fallbackProvider === 'gemini'
+      ? AI_CONFIG.geminiFallbackModel
+      : resolveDefaultModelForProvider(fallbackProvider);
 
   const secondary: ModelTarget[] = [];
-  if (primaryProvider === 'gemini') {
+  for (const prov of order) {
+    if (prov === primaryProvider || prov === fallbackProvider) continue;
     secondary.push({
-      provider: 'openai',
-      model: AI_CONFIG.openaiModel || 'gpt-4o-mini',
-    });
-    secondary.push({
-      provider: 'anthropic',
-      model: AI_CONFIG.anthropicModel || 'claude-3-5-haiku-latest',
-    });
-  } else if (primaryProvider === 'openai') {
-    secondary.push({
-      provider: 'anthropic',
-      model: AI_CONFIG.anthropicModel || 'claude-3-5-haiku-latest',
-    });
-    secondary.push({ provider: 'gemini', model: AI_CONFIG.geminiModel });
-  } else {
-    secondary.push({ provider: 'gemini', model: AI_CONFIG.geminiModel });
-    secondary.push({
-      provider: 'openai',
-      model: AI_CONFIG.openaiModel || 'gpt-4o-mini',
+      provider: prov,
+      model: resolveDefaultModelForProvider(prov),
     });
   }
 
   return {
     primary_provider: primaryProvider,
     primary_model: primaryModel,
-    fallback_provider: 'gemini',
-    fallback_model: AI_CONFIG.geminiFallbackModel,
+    fallback_provider: fallbackProvider,
+    fallback_model: fallbackModel,
     secondary_fallbacks: secondary,
     fallback_enabled: AI_CONFIG.fallbackEnabled,
     allow_local_fallback: true,

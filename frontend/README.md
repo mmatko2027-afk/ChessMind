@@ -4,17 +4,28 @@
 
 # Run and deploy your AI Studio app
 
-This contains everything you need to run your app locally.
+Це основний повний застосунок ChessMind: React/Vite frontend і Express API
+запускаються одним сервером.
 
-View your app in AI Studio: https://ai.studio/apps/48e4e5b1-867e-45a7-924a-7e04596c4989
+## Локальний запуск
 
-## Run Locally
+Потрібні Node.js 20+ та npm.
 
-**Prerequisites:**  Node.js
+```powershell
+cd frontend
+npm install
+Copy-Item .env.example .env
+npm run dev
+```
 
+Відкрийте `http://localhost:8000`.
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+Для production-збірки:
+
+```powershell
+npm run build
+npm start
+```
+
+Вкажіть `GEMINI_API_KEY` у `.env` для живого Gemini-простого тренера.
+Без ключа доступні локальний mock/fallback, шахи та інші функції.

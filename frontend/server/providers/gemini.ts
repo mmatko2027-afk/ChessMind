@@ -1,7 +1,7 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { AI_CONFIG, getGeminiApiKey } from '../config/settings.ts';
 import type { AiTaskType, ProviderRequest, ProviderResult } from '../types.ts';
-import type { AIProvider } from './base.ts';
+import { type AIProvider, buildCoachPrompt } from './base.ts';
 import {
   ProviderAuthenticationError,
   ProviderInvalidResponseError,
@@ -47,32 +47,7 @@ export class GeminiNativeProvider implements AIProvider {
     }
 
     const targetModel = modelOverride || this.model;
-    const levelTone =
-      request.level === 'beginner'
-        ? 'Гравець — початківець: пояснюй просто, як ходять і бʼють фігури, без складних термінів.'
-        : request.level === 'advanced'
-          ? 'Гравець — високий рівень: відповідай лаконічно і точно, на рівні майстра.'
-          : 'Гравець — середній рівень: пояснюй тактичні ідеї та план гри.';
-
-    const prompt = [
-      'Ти ChessMind — уважний українськомовний шаховий тренер.',
-      levelTone,
-      `Поточний FEN: ${request.fen}`,
-      request.player_color
-        ? `Колір гравця: ${request.player_color === 'white' ? 'білі' : 'чорні'}`
-        : '',
-      `Історія ходів: ${request.move_history?.length ? request.move_history.join(' ') : 'початкова позиція'}`,
-      request.stockfish_eval
-        ? `Оцінка Stockfish (${request.stockfish_eval.source}): eval=${request.stockfish_eval.evaluation ?? '-'} mate=${request.stockfish_eval.mate ?? '-'} bestmove=${request.stockfish_eval.bestmove ?? '-'}`
-        : '',
-      request.legal_sample?.length
-        ? `Доступні легальні ходи (частина): ${request.legal_sample.join(', ')}`
-        : '',
-      `Запитання гравця: ${request.question}`,
-      'Відповідай коротко, чітко, по позиції та українською мовою.',
-    ]
-      .filter(Boolean)
-      .join('\n');
+    const prompt = buildCoachPrompt(request);
 
     try {
       const aiPromise = client.models.generateContent({

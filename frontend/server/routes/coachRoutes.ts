@@ -8,6 +8,7 @@ import { ChessService } from '../services/ChessService.ts';
 import { usageRepository } from '../storage/usageRepository.ts';
 import { emitTelemetry } from '../telemetry/telemetryService.ts';
 import { activeGames } from './gameRoutes.ts';
+import { AI_CONFIG } from '../config/settings.ts';
 
 export function createCoachRouter(chessService?: ChessService): Router {
   const router = Router();
@@ -120,6 +121,105 @@ export function createCoachRouter(chessService?: ChessService): Router {
     }
   });
 
+  router.post('/api/coach/hint', requireAuth, coachLimiter, async (req: Request, res: Response) => {
+    const requestId = String(res.locals.requestId || '-');
+    const body = req.body ?? {};
+    const gameId = typeof body.game_id === 'string' ? body.game_id.trim() : '';
+    const autoFallback = body.auto_fallback !== false;
+    const simulateError = typeof body.simulate_error === 'string' ? body.simulate_error : 'none';
+
+    if (!gameId) {
+      res.status(422).json({
+        error: {
+          kind: 'validation_error',
+          message: 'Поле game_id є обовʼязковим для отримання підказки.',
+          retryable: false,
+          request_id: requestId,
+        },
+      });
+      return;
+    }
+
+    const game = activeGames.get(gameId);
+    if (!game) {
+      res.status(404).json({
+        error: {
+          kind: 'game_not_found',
+          message: 'Активну партію для підказки не знайдено.',
+          retryable: false,
+          request_id: requestId,
+        },
+      });
+      return;
+    }
+
+    if (req.authUser!.role !== 'admin' && game.owner_id !== req.authUser!.user_id) {
+      res.status(403).json({
+        error: {
+          kind: 'forbidden',
+          message: 'Доступ до чужої партії заборонено.',
+          retryable: false,
+          request_id: requestId,
+        },
+      });
+      return;
+    }
+
+    if (
+      game.resigned_winner ||
+      game.timeout_winner ||
+      game.survival_failed ||
+      game.chess.isGameOver()
+    ) {
+      res.status(409).json({
+        error: {
+          kind: 'game_finished',
+          message: 'Партія вже завершена — підказка недоступна.',
+          retryable: false,
+          request_id: requestId,
+        },
+      });
+      return;
+    }
+
+    try {
+      const hintResult = await service.generateHint({
+        fen: game.chess.fen(),
+        level: game.level,
+        playstyle: game.resolved_playstyle,
+        game_mode: game.game_mode,
+        player_color: game.player_color,
+        auto_fallback: autoFallback,
+        simulate_error: simulateError as 'none' | 'timeout' | 'rate_limit' | 'unavailable',
+        request_id: requestId,
+        user_id: req.authUser!.user_id,
+      });
+
+      game.engine_eval = hintResult.engine_eval;
+      res.json(hintResult);
+    } catch (err) {
+      if (err instanceof ProviderError) {
+        res.status(err.statusCode).json({
+          error: {
+            kind: err.kind,
+            message: err.message,
+            retryable: err.retryable,
+            request_id: requestId,
+          },
+        });
+        return;
+      }
+      res.status(502).json({
+        error: {
+          kind: 'provider_unavailable',
+          message: 'Не вдалося сформувати підказку ходу.',
+          retryable: true,
+          request_id: requestId,
+        },
+      });
+    }
+  });
+
   router.post('/api/coach/transcribe', requireAuth, coachLimiter, async (req: Request, res: Response) => {
     const requestId = String(res.locals.requestId || '-');
     const start = Date.now();
@@ -153,7 +253,7 @@ export function createCoachRouter(chessService?: ChessService): Router {
 
     try {
       const sttPromise = aiClient.models.generateContent({
-        model: 'gemini-3.5-transcribe',
+        model: AI_CONFIG.geminiSttModel,
         contents: {
           parts: [
             { inlineData: { mimeType, data: audioBase64 } },
@@ -178,7 +278,7 @@ export function createCoachRouter(chessService?: ChessService): Router {
       usageRepository.recordEvent({
         user_id: req.authUser?.user_id,
         provider: 'gemini',
-        model: 'gemini-3.5-transcribe',
+        model: AI_CONFIG.geminiSttModel,
         task_type: 'stt',
         input_tokens: Math.max(40, Math.round(audioBase64.length / 100)),
         output_tokens: Math.max(10, Math.round(transcribed.length / 3)),

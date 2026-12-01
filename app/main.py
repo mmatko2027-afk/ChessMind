@@ -26,7 +26,7 @@ from fastapi.staticfiles import StaticFiles
 
 app = FastAPI(
     title=settings.app_name,
-    version=settings.app_version
+    version="0.4.0"
 )
 app.include_router(games_router)
 setup_logging()

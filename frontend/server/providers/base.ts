@@ -23,6 +23,35 @@ export function buildCoachPrompt(request: ProviderRequest): string {
           ? 'Гравець — високий рівень: відповідай лаконічно і точно, на рівні кандидата в майстри.'
           : 'Гравець — середній рівень: пояснюй тактичні ідеї та план гри.';
 
+  const bestMoveLabel = request.bestmove_san
+    ? `${request.bestmove_san} (${request.stockfish_eval?.bestmove ?? ''})`
+    : request.stockfish_eval?.bestmove ?? null;
+
+  const stockfishLine = request.stockfish_eval
+    ? `Оцінка Stockfish (${request.stockfish_eval.source}, depth=${request.stockfish_eval.depth ?? '-'}): eval=${request.stockfish_eval.evaluation ?? '-'} mate=${request.stockfish_eval.mate ?? '-'} bestmove=${bestMoveLabel ?? '-'}`
+    : '';
+
+  if (request.mode === 'hint') {
+    return [
+      'Ти ChessMind — уважний українськомовний шаховий тренер.',
+      levelTone,
+      request.game_mode ? `Режим гри: ${request.game_mode}` : '',
+      request.player_color
+        ? `Колір гравця: ${request.player_color === 'white' ? 'білі' : 'чорні'}`
+        : '',
+      `Поточний FEN: ${request.fen}`,
+      stockfishLine,
+      bestMoveLabel
+        ? `Рушій Stockfish уже автоматично визначив найкращий хід: ${bestMoveLabel}. НЕ шукай інший хід самостійно й НЕ перераховуй історію партії — лише коротко та зрозуміло поясни, у чому ідея та перевага саме цього ходу, і вкажи його в полі suggestion.`
+        : 'Коротко підкажи найкращий план у поточній позиції.',
+      `Запит гравця: ${request.question}`,
+      'Поверни суворий JSON-обʼєкт з полями: answer (string), suggestion (string), has_enough_data (boolean), missing_information (string[]).',
+      'Відповідай коротко, чітко, по позиції та українською мовою.',
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
+
   return [
     'Ти ChessMind — уважний українськомовний шаховий тренер.',
     levelTone,
@@ -32,11 +61,14 @@ export function buildCoachPrompt(request: ProviderRequest): string {
     request.player_color
       ? `Колір гравця: ${request.player_color === 'white' ? 'білі' : 'чорні'}`
       : '',
-    `Історія ходів: ${request.move_history?.length ? request.move_history.join(' ') : 'початкова позиція'}`,
-    request.stockfish_eval
-      ? `Оцінка Stockfish (${request.stockfish_eval.source}): eval=${request.stockfish_eval.evaluation ?? '-'} mate=${request.stockfish_eval.mate ?? '-'} bestmove=${request.stockfish_eval.bestmove ?? '-'}`
+    request.move_history?.length
+      ? `Останні ходи: ${request.move_history.slice(-10).join(' ')}`
       : '',
-    request.legal_sample?.length
+    stockfishLine,
+    bestMoveLabel
+      ? 'Спирайся на оцінку та bestmove від Stockfish як на точне джерело, не вигадуй нелегальні ходи.'
+      : '',
+    request.legal_sample?.length && !bestMoveLabel
       ? `Доступні легальні ходи (частина): ${request.legal_sample.join(', ')}`
       : '',
     `Запитання гравця: ${request.question}`,

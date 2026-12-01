@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { Chess } from 'chess.js';
-import { queryStockfishApi } from '../engines/chessEngine.ts';
+import { queryStockfishApi, uciToMoveObj } from '../engines/chessEngine.ts';
 import { emitTelemetry } from '../telemetry/telemetryService.ts';
 import type {
   EngineEvalSnapshot,
@@ -16,6 +16,8 @@ export interface OrchestratorInput {
   question: string;
   position: string;
   fen: string;
+  mode?: 'explain' | 'hint';
+  depth?: number;
   level?: GameLevel;
   playstyle?: ResolvedPlaystyle;
   game_mode?: GameMode;
@@ -25,6 +27,19 @@ export interface OrchestratorInput {
   simulate_error?: 'none' | 'timeout' | 'rate_limit' | 'unavailable';
   request_id?: string;
   user_id?: string;
+}
+
+function resolveBestmoveSan(fen: string, bestmoveUci: string | null): string | null {
+  if (!bestmoveUci || bestmoveUci.length < 4) return null;
+  try {
+    const copy = new Chess(fen);
+    const moveObj = uciToMoveObj(copy, bestmoveUci);
+    if (!moveObj) return null;
+    const applied = copy.move(moveObj);
+    return applied?.san ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export class ChessOrchestrator {
@@ -49,9 +64,13 @@ export class ChessOrchestrator {
     total_tokens: number;
     cost: number;
     stockfish_eval: EngineEvalSnapshot;
+    bestmove_san: string | null;
   }> {
     const requestId = input.request_id || crypto.randomUUID();
-    emitTelemetry('INFO', 'AI orchestration started', requestId, {
+    const mode = input.mode ?? 'explain';
+    const depth = input.depth ?? (mode === 'hint' ? 10 : 8);
+
+    emitTelemetry('INFO', `AI orchestration started (mode=${mode})`, requestId, {
       component: 'orchestration',
     });
 
@@ -62,22 +81,29 @@ export class ChessOrchestrator {
       // Fallback to initial FEN
     }
 
-    const stockfishEval = await queryStockfishApi(chess.fen(), 8, requestId);
-    const legalSample = chess
-      .moves({ verbose: true })
-      .slice(0, 14)
-      .map((m) => `${m.san} (${m.from}${m.to})`);
+    const stockfishEval = await queryStockfishApi(chess.fen(), depth, requestId);
+    const bestmoveSan = resolveBestmoveSan(chess.fen(), stockfishEval.bestmove);
+
+    const legalSample =
+      mode === 'hint'
+        ? undefined
+        : chess
+            .moves({ verbose: true })
+            .slice(0, 14)
+            .map((m) => `${m.san} (${m.from}${m.to})`);
 
     const providerReq: ProviderRequest = {
       question: input.question,
       position: input.position,
       request_id: requestId,
       fen: chess.fen(),
+      mode,
+      bestmove_san: bestmoveSan,
       level: input.level,
       playstyle: input.playstyle,
       game_mode: input.game_mode,
       player_color: input.player_color,
-      move_history: input.move_history,
+      move_history: mode === 'hint' ? undefined : input.move_history,
       legal_sample: legalSample,
       stockfish_eval: stockfishEval,
       auto_fallback: input.auto_fallback,
@@ -86,7 +112,6 @@ export class ChessOrchestrator {
     };
 
     const result = await this.gateway.explain(providerReq);
-
     emitTelemetry('INFO', 'AI orchestration completed', requestId, {
       component: 'orchestration',
     });
@@ -106,6 +131,7 @@ export class ChessOrchestrator {
       total_tokens: result.total_tokens,
       cost: result.cost,
       stockfish_eval: stockfishEval,
+      bestmove_san: bestmoveSan,
     };
   }
 }

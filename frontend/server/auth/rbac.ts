@@ -4,7 +4,6 @@ import { store } from '../storage/store.ts';
 import { emitTelemetry } from '../telemetry/telemetryService.ts';
 import type { PublicUserDTO, UserRole } from '../types.ts';
 import { verifyAccessToken } from './jwt.ts';
-
 export const ACCESS_COOKIE_NAME = 'chessmind_access';
 export const REFRESH_COOKIE_NAME = 'chessmind_refresh';
 
@@ -35,16 +34,27 @@ export function parseCookies(cookieHeader: string | undefined): Record<string, s
   return map;
 }
 
+function cookieAttributes(res: Response): string {
+  const req = res.req;
+  const forwardedProto =
+    typeof req?.headers?.['x-forwarded-proto'] === 'string'
+      ? req.headers['x-forwarded-proto'].toLowerCase()
+      : '';
+  const isHttps = Boolean(req?.secure || forwardedProto.includes('https'));
+  return isHttps
+    ? 'Path=/; HttpOnly; Secure; SameSite=None; Partitioned'
+    : 'Path=/; HttpOnly; SameSite=Lax';
+}
+
 export function setAuthCookies(res: Response, accessToken: string, refreshToken: string) {
-  const attrs = 'Path=/; HttpOnly; Secure; SameSite=None; Partitioned';
+  const attrs = cookieAttributes(res);
   res.setHeader('Set-Cookie', [
     `${ACCESS_COOKIE_NAME}=${encodeURIComponent(accessToken)}; ${attrs}; Max-Age=900`,
     `${REFRESH_COOKIE_NAME}=${encodeURIComponent(refreshToken)}; ${attrs}; Max-Age=604800`,
   ]);
 }
-
 export function clearAuthCookies(res: Response) {
-  const attrs = 'Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0';
+  const attrs = `${cookieAttributes(res)}; Max-Age=0`;
   res.setHeader('Set-Cookie', [
     `${ACCESS_COOKIE_NAME}=; ${attrs}`,
     `${REFRESH_COOKIE_NAME}=; ${attrs}`,
